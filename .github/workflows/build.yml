@@ -195,6 +195,7 @@ jobs:
           set -euo pipefail
           HWDEF_FILE="libraries/AP_HAL_ChibiOS/hwdef/${BOARD_NAME}/hwdef.dat"
           HWDEF_BL_FILE="libraries/AP_HAL_ChibiOS/hwdef/${BOARD_NAME}-bl/hwdef.dat"
+          DEFAULTS_FILE="libraries/AP_HAL_ChibiOS/hwdef/${BOARD_NAME}/defaults.parm"
 
           if ! grep -qi "${MCU}" "${HWDEF_FILE}"; then
             echo "::warning::Selected MCU '${MCU}' was not found explicitly in ${HWDEF_FILE}."
@@ -203,18 +204,25 @@ jobs:
           echo "Validating ${HWDEF_FILE}..."
           rm -rf /tmp/hwdef-check
           mkdir -p /tmp/hwdef-check
+          PARAMS_ARG="/tmp/hwdef-check/empty.parm"
+          if [[ -f "${DEFAULTS_FILE}" ]]; then
+            PARAMS_ARG="${DEFAULTS_FILE}"
+          else
+            touch "${PARAMS_ARG}"
+          fi
           python3 libraries/AP_HAL_ChibiOS/hwdef/scripts/chibios_hwdef.py \
             --outdir /tmp/hwdef-check \
-            --params defaults.parm \
+            --params "${PARAMS_ARG}" \
             "${HWDEF_FILE}"
 
           if [[ -f "${HWDEF_BL_FILE}" ]]; then
             echo "Validating ${HWDEF_BL_FILE}..."
             rm -rf /tmp/hwdef-bl-check
             mkdir -p /tmp/hwdef-bl-check
+            touch /tmp/hwdef-bl-check/empty.parm
             python3 libraries/AP_HAL_ChibiOS/hwdef/scripts/chibios_hwdef.py \
               --outdir /tmp/hwdef-bl-check \
-              --params defaults.parm \
+              --params /tmp/hwdef-bl-check/empty.parm \
               "${HWDEF_BL_FILE}"
           fi
 
