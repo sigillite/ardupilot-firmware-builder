@@ -45,15 +45,13 @@ on:
         description: "Гілка / тег репозиторію ArduPilot/ardupilot"
         type: choice
         required: true
-        default: Copter-4.6
+        default: ArduPilot-4.6
         options:
-          - Copter-4.6
-          - Plane-4.6
-          - Copter-4.7
-          - Plane-4.7
-          - Copter-4.8
-          - Plane-4.8
+          - ArduPilot-4.6
+          - ArduPilot-4.7
           - master
+          - Copter-4.5
+          - Plane-4.5
       hwdef_b64:
         description: "Base64-вміст libraries/AP_HAL_ChibiOS/hwdef/<board_name>/hwdef.dat"
         type: string
