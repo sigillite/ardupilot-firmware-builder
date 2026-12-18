@@ -127,6 +127,11 @@ jobs:
           fi
           echo "Validated inputs: board=$BOARD_NAME mcu=$MCU vehicle=$VEHICLE branch=$BRANCH"
 
+      - name: Tune git HTTP settings
+        run: |
+          git config --global http.version HTTP/1.1
+          git config --global http.postBuffer 524288000
+
       - name: Checkout ArduPilot/ardupilot (${{ inputs.branch }})
         uses: actions/checkout@v4
         with:
