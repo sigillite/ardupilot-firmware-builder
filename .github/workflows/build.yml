@@ -57,7 +57,7 @@ on:
         type: string
         required: true
       hwdef_bl_b64:
-        description: "Base64-вміст libraries/AP_HAL_ChibiOS/hwdef/<board_name>-bl/hwdef.dat (опціонально)"
+        description: "Base64-вміст libraries/AP_HAL_ChibiOS/hwdef/<board_name>/hwdef-bl.dat (опціонально)"
         type: string
         required: false
         default: ""
@@ -162,7 +162,6 @@ jobs:
         run: |
           set -euo pipefail
           HWDEF_DIR="libraries/AP_HAL_ChibiOS/hwdef/${BOARD_NAME}"
-          HWDEF_BL_DIR="libraries/AP_HAL_ChibiOS/hwdef/${BOARD_NAME}-bl"
 
           mkdir -p "${HWDEF_DIR}"
           printf '%s' "${HWDEF_B64}" | tr -d '[:space:]' | base64 --decode > "${HWDEF_DIR}/hwdef.dat"
@@ -178,13 +177,38 @@ jobs:
           fi
 
           if [[ -n "${HWDEF_BL_B64//[[:space:]]/}" ]]; then
-            mkdir -p "${HWDEF_BL_DIR}"
-            printf '%s' "${HWDEF_BL_B64}" | tr -d '[:space:]' | base64 --decode > "${HWDEF_BL_DIR}/hwdef.dat"
-            if [[ ! -s "${HWDEF_BL_DIR}/hwdef.dat" ]]; then
-              echo "::error::Decoded bootloader hwdef.dat is empty."
+            printf '%s' "${HWDEF_BL_B64}" | tr -d '[:space:]' | base64 --decode > "${HWDEF_DIR}/hwdef-bl.dat"
+            if [[ ! -s "${HWDEF_DIR}/hwdef-bl.dat" ]]; then
+              echo "::error::Decoded hwdef-bl.dat is empty."
               exit 1
             fi
-            echo "Decoded ${HWDEF_BL_DIR}/hwdef.dat ($(wc -l < "${HWDEF_BL_DIR}/hwdef.dat") lines)"
+            echo "Decoded ${HWDEF_DIR}/hwdef-bl.dat ($(wc -l < "${HWDEF_DIR}/hwdef-bl.dat") lines)"
+          fi
+
+      - name: Build bootloader (when hwdef-bl is provided)
+        env:
+          BOARD_NAME: ${{ inputs.board_name }}
+        run: |
+          set -euo pipefail
+          HWDEF_BL_FILE="libraries/AP_HAL_ChibiOS/hwdef/${BOARD_NAME}/hwdef-bl.dat"
+          if [[ -f "${HWDEF_BL_FILE}" ]]; then
+            echo "Validating ${HWDEF_BL_FILE}..."
+            rm -rf /tmp/hwdef-bl-check
+            mkdir -p /tmp/hwdef-bl-check
+            python3 libraries/AP_HAL_ChibiOS/hwdef/scripts/chibios_hwdef.py \
+              --bootloader \
+              --outdir /tmp/hwdef-bl-check \
+              "${HWDEF_BL_FILE}"
+
+            echo "Building bootloader for ${BOARD_NAME}..."
+            python3 Tools/scripts/build_bootloaders.py "${BOARD_NAME}"
+            if [[ ! -s "Tools/bootloaders/${BOARD_NAME}_bl.bin" ]]; then
+              echo "::error::Tools/bootloaders/${BOARD_NAME}_bl.bin was not created."
+              exit 1
+            fi
+            ls -lh "Tools/bootloaders/${BOARD_NAME}_bl.bin"
+          else
+            echo "No ${HWDEF_BL_FILE} provided; skipping custom bootloader build."
           fi
 
       - name: Quick hwdef validation (chibios_hwdef.py)
@@ -194,7 +218,6 @@ jobs:
         run: |
           set -euo pipefail
           HWDEF_FILE="libraries/AP_HAL_ChibiOS/hwdef/${BOARD_NAME}/hwdef.dat"
-          HWDEF_BL_FILE="libraries/AP_HAL_ChibiOS/hwdef/${BOARD_NAME}-bl/hwdef.dat"
           DEFAULTS_FILE="libraries/AP_HAL_ChibiOS/hwdef/${BOARD_NAME}/defaults.parm"
 
           if ! grep -qi "${MCU}" "${HWDEF_FILE}"; then
@@ -214,41 +237,6 @@ jobs:
             --outdir /tmp/hwdef-check \
             --params "${PARAMS_ARG}" \
             "${HWDEF_FILE}"
-
-          if [[ -f "${HWDEF_BL_FILE}" ]]; then
-            echo "Validating ${HWDEF_BL_FILE}..."
-            rm -rf /tmp/hwdef-bl-check
-            mkdir -p /tmp/hwdef-bl-check
-            touch /tmp/hwdef-bl-check/empty.parm
-            python3 libraries/AP_HAL_ChibiOS/hwdef/scripts/chibios_hwdef.py \
-              --outdir /tmp/hwdef-bl-check \
-              --params /tmp/hwdef-bl-check/empty.parm \
-              "${HWDEF_BL_FILE}"
-          fi
-
-      - name: Build bootloader (when hwdef-bl is provided)
-        env:
-          BOARD_NAME: ${{ inputs.board_name }}
-        run: |
-          set -euo pipefail
-          HWDEF_BL_FILE="libraries/AP_HAL_ChibiOS/hwdef/${BOARD_NAME}-bl/hwdef.dat"
-          if [[ -f "${HWDEF_BL_FILE}" ]]; then
-            echo "Building bootloader for ${BOARD_NAME}..."
-            ./waf configure --board "${BOARD_NAME}" --bootloader
-            ./waf bootloader
-            mkdir -p Tools/bootloaders
-            if [[ -f "build/${BOARD_NAME}/bin/AP_Bootloader.bin" ]]; then
-              cp "build/${BOARD_NAME}/bin/AP_Bootloader.bin" "Tools/bootloaders/${BOARD_NAME}_bl.bin"
-            elif [[ -f "build/${BOARD_NAME}-bl/bin/AP_Bootloader.bin" ]]; then
-              cp "build/${BOARD_NAME}-bl/bin/AP_Bootloader.bin" "Tools/bootloaders/${BOARD_NAME}_bl.bin"
-            else
-              echo "::error::AP_Bootloader.bin was not found after bootloader build."
-              exit 1
-            fi
-            echo "Installed Tools/bootloaders/${BOARD_NAME}_bl.bin"
-          else
-            echo "No ${HWDEF_BL_FILE} provided; skipping custom bootloader build."
-          fi
 
       - name: Configure and build ArduPilot firmware
         env:
