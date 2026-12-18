@@ -1,0 +1,283 @@
+# ==============================================================================
+# UAV Tools — Шаблон GitHub Actions Workflow для збірки ArduPilot (Фаза 2)
+# ==============================================================================
+# Призначення:
+#   Скопіюйте цей файл до окремого білд-репозиторію як:
+#     .github/workflows/build.yml
+#   Workflow приймає згенеровані файли hwdef.dat / hwdef-bl / defaults.parm
+#   у форматі Base64 через workflow_dispatch (ручний запуск або GitHub REST API)
+#   та збирає прошивку ArduPilot у офіційному контейнері ChibiOS.
+# ==============================================================================
+
+name: Build ArduPilot Custom Firmware
+run-name: "ArduPilot Build ${{ inputs.board_name }} (${{ inputs.vehicle }}/${{ inputs.branch }}) [${{ inputs.job_id || 'manual' }}]"
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Ідентифікатор джобу (залиште порожнім або 'manual' при ручному запуску)"
+        type: string
+        required: false
+        default: "manual"
+      board_name:
+        description: "Назва плати (латиницею, напр. CustomF405)"
+        type: string
+        required: true
+      mcu:
+        description: "Цільовий мікроконтролер (MCU)"
+        type: choice
+        required: true
+        default: STM32F405
+        options:
+          - STM32F405
+          - STM32F745
+          - STM32H743
+      vehicle:
+        description: "Тип апарата (ціль збірки waf)"
+        type: choice
+        required: true
+        default: copter
+        options:
+          - copter
+          - plane
+      branch:
+        description: "Гілка / тег репозиторію ArduPilot/ardupilot"
+        type: choice
+        required: true
+        default: Copter-4.6
+        options:
+          - Copter-4.6
+          - Plane-4.6
+          - Copter-4.7
+          - Plane-4.7
+          - Copter-4.8
+          - Plane-4.8
+          - master
+      hwdef_b64:
+        description: "Base64-вміст libraries/AP_HAL_ChibiOS/hwdef/<board_name>/hwdef.dat"
+        type: string
+        required: true
+      hwdef_bl_b64:
+        description: "Base64-вміст libraries/AP_HAL_ChibiOS/hwdef/<board_name>-bl/hwdef.dat (опціонально)"
+        type: string
+        required: false
+        default: ""
+      defaults_b64:
+        description: "Base64-вміст libraries/AP_HAL_ChibiOS/hwdef/<board_name>/defaults.parm (опціонально)"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ inputs.vehicle }} for ${{ inputs.board_name }} (${{ inputs.mcu }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+
+    container:
+      image: ardupilot/ardupilot-dev-chibios:latest
+      options: --user root
+
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: "1G"
+      CCACHE_COMPRESS: "1"
+
+    steps:
+      - name: Validate workflow inputs
+        env:
+          JOB_ID: ${{ inputs.job_id || 'manual' }}
+          BOARD_NAME: ${{ inputs.board_name }}
+          MCU: ${{ inputs.mcu }}
+          VEHICLE: ${{ inputs.vehicle }}
+          BRANCH: ${{ inputs.branch }}
+          HWDEF_B64: ${{ inputs.hwdef_b64 }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$JOB_ID" =~ ^[A-Za-z0-9_-]{1,36}$ ]]; then
+            echo "::error::Invalid job_id '$JOB_ID'. Allowed: [A-Za-z0-9_-], max 36 chars."
+            exit 1
+          fi
+          if [[ ! "$BOARD_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]]; then
+            echo "::error::Invalid board_name '$BOARD_NAME'. Allowed: [A-Za-z0-9_-], max 64 chars."
+            exit 1
+          fi
+          case "$MCU" in
+            STM32F405|STM32F745|STM32H743) ;;
+            *)
+              echo "::error::Unsupported MCU '$MCU'."
+              exit 1
+              ;;
+          esac
+          case "$VEHICLE" in
+            copter|plane) ;;
+            *)
+              echo "::error::Unsupported vehicle '$VEHICLE'."
+              exit 1
+              ;;
+          esac
+          if [[ -z "${HWDEF_B64//[[:space:]]/}" ]]; then
+            echo "::error::hwdef_b64 input must not be empty."
+            exit 1
+          fi
+          echo "Validated inputs: board=$BOARD_NAME mcu=$MCU vehicle=$VEHICLE branch=$BRANCH"
+
+      - name: Checkout ArduPilot/ardupilot (${{ inputs.branch }})
+        uses: actions/checkout@v4
+        with:
+          repository: ArduPilot/ardupilot
+          ref: ${{ inputs.branch }}
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: Configure git safe.directory & ccache PATH
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory '*'
+          mkdir -p "${CCACHE_DIR}"
+          if [[ -d /usr/lib/ccache ]]; then
+            echo "/usr/lib/ccache" >> "${GITHUB_PATH}"
+          fi
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ inputs.branch }}-${{ inputs.mcu }}-${{ inputs.vehicle }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ inputs.branch }}-${{ inputs.mcu }}-${{ inputs.vehicle }}-
+            ccache-${{ inputs.branch }}-${{ inputs.mcu }}-
+
+      - name: Decode Base64 hwdef, hwdef-bl, and defaults.parm
+        env:
+          BOARD_NAME: ${{ inputs.board_name }}
+          HWDEF_B64: ${{ inputs.hwdef_b64 }}
+          HWDEF_BL_B64: ${{ inputs.hwdef_bl_b64 }}
+          DEFAULTS_B64: ${{ inputs.defaults_b64 }}
+        run: |
+          set -euo pipefail
+          HWDEF_DIR="libraries/AP_HAL_ChibiOS/hwdef/${BOARD_NAME}"
+          HWDEF_BL_DIR="libraries/AP_HAL_ChibiOS/hwdef/${BOARD_NAME}-bl"
+
+          mkdir -p "${HWDEF_DIR}"
+          printf '%s' "${HWDEF_B64}" | tr -d '[:space:]' | base64 --decode > "${HWDEF_DIR}/hwdef.dat"
+          if [[ ! -s "${HWDEF_DIR}/hwdef.dat" ]]; then
+            echo "::error::Decoded hwdef.dat is empty."
+            exit 1
+          fi
+          echo "Decoded ${HWDEF_DIR}/hwdef.dat ($(wc -l < "${HWDEF_DIR}/hwdef.dat") lines)"
+
+          if [[ -n "${DEFAULTS_B64//[[:space:]]/}" ]]; then
+            printf '%s' "${DEFAULTS_B64}" | tr -d '[:space:]' | base64 --decode > "${HWDEF_DIR}/defaults.parm"
+            echo "Decoded ${HWDEF_DIR}/defaults.parm ($(wc -l < "${HWDEF_DIR}/defaults.parm") lines)"
+          fi
+
+          if [[ -n "${HWDEF_BL_B64//[[:space:]]/}" ]]; then
+            mkdir -p "${HWDEF_BL_DIR}"
+            printf '%s' "${HWDEF_BL_B64}" | tr -d '[:space:]' | base64 --decode > "${HWDEF_BL_DIR}/hwdef.dat"
+            if [[ ! -s "${HWDEF_BL_DIR}/hwdef.dat" ]]; then
+              echo "::error::Decoded bootloader hwdef.dat is empty."
+              exit 1
+            fi
+            echo "Decoded ${HWDEF_BL_DIR}/hwdef.dat ($(wc -l < "${HWDEF_BL_DIR}/hwdef.dat") lines)"
+          fi
+
+      - name: Quick hwdef validation (chibios_hwdef.py)
+        env:
+          BOARD_NAME: ${{ inputs.board_name }}
+          MCU: ${{ inputs.mcu }}
+        run: |
+          set -euo pipefail
+          HWDEF_FILE="libraries/AP_HAL_ChibiOS/hwdef/${BOARD_NAME}/hwdef.dat"
+          HWDEF_BL_FILE="libraries/AP_HAL_ChibiOS/hwdef/${BOARD_NAME}-bl/hwdef.dat"
+
+          if ! grep -qi "${MCU}" "${HWDEF_FILE}"; then
+            echo "::warning::Selected MCU '${MCU}' was not found explicitly in ${HWDEF_FILE}."
+          fi
+
+          echo "Validating ${HWDEF_FILE}..."
+          rm -rf /tmp/hwdef-check
+          mkdir -p /tmp/hwdef-check
+          python3 libraries/AP_HAL_ChibiOS/hwdef/scripts/chibios_hwdef.py \
+            --outdir /tmp/hwdef-check \
+            "${HWDEF_FILE}"
+
+          if [[ -f "${HWDEF_BL_FILE}" ]]; then
+            echo "Validating ${HWDEF_BL_FILE}..."
+            rm -rf /tmp/hwdef-bl-check
+            mkdir -p /tmp/hwdef-bl-check
+            python3 libraries/AP_HAL_ChibiOS/hwdef/scripts/chibios_hwdef.py \
+              --outdir /tmp/hwdef-bl-check \
+              "${HWDEF_BL_FILE}"
+          fi
+
+      - name: Build bootloader (when hwdef-bl is provided)
+        env:
+          BOARD_NAME: ${{ inputs.board_name }}
+        run: |
+          set -euo pipefail
+          HWDEF_BL_FILE="libraries/AP_HAL_ChibiOS/hwdef/${BOARD_NAME}-bl/hwdef.dat"
+          if [[ -f "${HWDEF_BL_FILE}" ]]; then
+            echo "Building bootloader for ${BOARD_NAME}..."
+            ./waf configure --board "${BOARD_NAME}" --bootloader
+            ./waf bootloader
+            mkdir -p Tools/bootloaders
+            if [[ -f "build/${BOARD_NAME}/bin/AP_Bootloader.bin" ]]; then
+              cp "build/${BOARD_NAME}/bin/AP_Bootloader.bin" "Tools/bootloaders/${BOARD_NAME}_bl.bin"
+            elif [[ -f "build/${BOARD_NAME}-bl/bin/AP_Bootloader.bin" ]]; then
+              cp "build/${BOARD_NAME}-bl/bin/AP_Bootloader.bin" "Tools/bootloaders/${BOARD_NAME}_bl.bin"
+            else
+              echo "::error::AP_Bootloader.bin was not found after bootloader build."
+              exit 1
+            fi
+            echo "Installed Tools/bootloaders/${BOARD_NAME}_bl.bin"
+          else
+            echo "No ${HWDEF_BL_FILE} provided; skipping custom bootloader build."
+          fi
+
+      - name: Configure and build ArduPilot firmware
+        env:
+          BOARD_NAME: ${{ inputs.board_name }}
+          VEHICLE: ${{ inputs.vehicle }}
+        run: |
+          set -euo pipefail
+          ccache --zero-stats || true
+          ./waf configure --board "${BOARD_NAME}"
+          ./waf "${VEHICLE}"
+          ccache --show-stats || true
+          ls -lh "build/${BOARD_NAME}/bin/"
+
+      - name: Write build summary
+        env:
+          BOARD_NAME: ${{ inputs.board_name }}
+          MCU: ${{ inputs.mcu }}
+          VEHICLE: ${{ inputs.vehicle }}
+          BRANCH: ${{ inputs.branch }}
+        run: |
+          {
+            echo "### ArduPilot Custom Firmware Build"
+            echo "- **Board:** \`${BOARD_NAME}\`"
+            echo "- **MCU:** \`${MCU}\`"
+            echo "- **Vehicle:** \`${VEHICLE}\`"
+            echo "- **Branch:** \`${BRANCH}\`"
+            echo ""
+            echo "#### Output binaries"
+            echo '```'
+            ls -lh "build/${BOARD_NAME}/bin/"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload firmware artifacts (*_with_bl.hex, *.hex, *.apj)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ardupilot-${{ inputs.board_name }}-${{ inputs.vehicle }}-${{ inputs.branch }}-${{ inputs.job_id || 'manual' }}
+          path: |
+            build/${{ inputs.board_name }}/bin/*_with_bl.hex
+            build/${{ inputs.board_name }}/bin/*.hex
+            build/${{ inputs.board_name }}/bin/*.apj
+          if-no-files-found: error
+          retention-days: 30
