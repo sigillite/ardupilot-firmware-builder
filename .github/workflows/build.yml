@@ -190,6 +190,22 @@ jobs:
             echo "Decoded ${HWDEF_DIR}/hwdef-bl.dat ($(wc -l < "${HWDEF_DIR}/hwdef-bl.dat") lines)"
           fi
 
+          # ArduPilot 4.7+ / master забороняє числові APJ_BOARD_ID і вимагає символічне ім'я в board_types.txt
+          if [[ -f Tools/AP_Bootloader/board_types.txt ]] && grep -q "must not use a number" libraries/AP_HAL_ChibiOS/hwdef/scripts/chibios_hwdef.py; then
+            NUMERIC_ID="$(sed -nE 's/^[[:space:]]*APJ_BOARD_ID[[:space:]]+([0-9]+).*/\1/p' "${HWDEF_DIR}/hwdef.dat" | head -n1)"
+            if [[ -n "${NUMERIC_ID}" ]]; then
+              BOARD_SYM="AP_HW_$(printf '%s' "${BOARD_NAME}" | tr -cs 'A-Za-z0-9' '_' | tr 'a-z' 'A-Z' | sed 's/^_//; s/_$//')"
+              if ! grep -qE "^${BOARD_SYM}[[:space:]]" Tools/AP_Bootloader/board_types.txt; then
+                printf '\n%s %s\n' "${BOARD_SYM}" "${NUMERIC_ID}" >> Tools/AP_Bootloader/board_types.txt
+              fi
+              sed -i -E "s/^([[:space:]]*APJ_BOARD_ID[[:space:]]+)[0-9]+/\\1${BOARD_SYM}/" "${HWDEF_DIR}/hwdef.dat"
+              if [[ -f "${HWDEF_DIR}/hwdef-bl.dat" ]]; then
+                sed -i -E "s/^([[:space:]]*APJ_BOARD_ID[[:space:]]+)[0-9]+/\\1${BOARD_SYM}/" "${HWDEF_DIR}/hwdef-bl.dat"
+              fi
+              echo "Registered ${BOARD_SYM} (${NUMERIC_ID}) in Tools/AP_Bootloader/board_types.txt"
+            fi
+          fi
+
       - name: Build bootloader (when hwdef-bl is provided)
         env:
           BOARD_NAME: ${{ inputs.board_name }}
