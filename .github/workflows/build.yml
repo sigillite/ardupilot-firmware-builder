@@ -205,6 +205,7 @@ jobs:
           mkdir -p /tmp/hwdef-check
           python3 libraries/AP_HAL_ChibiOS/hwdef/scripts/chibios_hwdef.py \
             --outdir /tmp/hwdef-check \
+            --params defaults.parm \
             "${HWDEF_FILE}"
 
           if [[ -f "${HWDEF_BL_FILE}" ]]; then
@@ -213,6 +214,7 @@ jobs:
             mkdir -p /tmp/hwdef-bl-check
             python3 libraries/AP_HAL_ChibiOS/hwdef/scripts/chibios_hwdef.py \
               --outdir /tmp/hwdef-bl-check \
+              --params defaults.parm \
               "${HWDEF_BL_FILE}"
           fi
 
