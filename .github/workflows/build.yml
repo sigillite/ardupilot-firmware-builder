@@ -214,6 +214,14 @@ jobs:
             fi
           fi
 
+          # ArduPilot 4.7+ / master замінив HAL_PROBE_EXTERNAL_I2C_COMPASSES на AP_COMPASS_PROBING_ENABLED 1
+          if grep -rq "HAL_PROBE_EXTERNAL_I2C_COMPASSES is no longer used" libraries/AP_HAL_ChibiOS/hwdef/scripts libraries/AP_HAL/hwdef/scripts 2>/dev/null; then
+            if grep -qE '^[[:space:]]*define[[:space:]]+HAL_PROBE_EXTERNAL_I2C_COMPASSES\b' "${HWDEF_DIR}/hwdef.dat"; then
+              sed -i -E 's/^([[:space:]]*define[[:space:]]+)HAL_PROBE_EXTERNAL_I2C_COMPASSES\b/\1AP_COMPASS_PROBING_ENABLED 1/' "${HWDEF_DIR}/hwdef.dat"
+              echo "Replaced deprecated HAL_PROBE_EXTERNAL_I2C_COMPASSES with AP_COMPASS_PROBING_ENABLED 1 in ${HWDEF_DIR}/hwdef.dat"
+            fi
+          fi
+
       - name: Build bootloader (when hwdef-bl is provided)
         env:
           BOARD_NAME: ${{ inputs.board_name }}
