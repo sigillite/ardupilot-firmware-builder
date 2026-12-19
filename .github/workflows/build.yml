@@ -206,6 +206,14 @@ jobs:
             fi
           fi
 
+          # ArduPilot 4.7+ / master видалив ALLOW_ARM_NO_COMPASS із hwdef.dat
+          if grep -rq "ALLOW_ARM_NO_COMPASS is no longer used" libraries/AP_HAL_ChibiOS/hwdef/scripts libraries/AP_HAL/hwdef/scripts 2>/dev/null; then
+            if grep -qE '^[[:space:]]*define[[:space:]]+ALLOW_ARM_NO_COMPASS\b' "${HWDEF_DIR}/hwdef.dat"; then
+              sed -i -E '/^[[:space:]]*define[[:space:]]+ALLOW_ARM_NO_COMPASS\b/d' "${HWDEF_DIR}/hwdef.dat"
+              echo "Removed deprecated ALLOW_ARM_NO_COMPASS from ${HWDEF_DIR}/hwdef.dat"
+            fi
+          fi
+
       - name: Build bootloader (when hwdef-bl is provided)
         env:
           BOARD_NAME: ${{ inputs.board_name }}
