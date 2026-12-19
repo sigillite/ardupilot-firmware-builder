@@ -191,7 +191,7 @@ jobs:
           fi
 
           # ArduPilot 4.7+ / master забороняє числові APJ_BOARD_ID і вимагає символічне ім'я в board_types.txt
-          if [[ -f Tools/AP_Bootloader/board_types.txt ]] && grep -q "must not use a number" libraries/AP_HAL_ChibiOS/hwdef/scripts/chibios_hwdef.py; then
+          if [[ -f Tools/AP_Bootloader/board_types.txt ]] && grep -rq "must not use a number" libraries/AP_HAL_ChibiOS/hwdef/scripts libraries/AP_HAL/hwdef/scripts 2>/dev/null; then
             NUMERIC_ID="$(sed -nE 's/^[[:space:]]*APJ_BOARD_ID[[:space:]]+([0-9]+).*/\1/p' "${HWDEF_DIR}/hwdef.dat" | head -n1)"
             if [[ -n "${NUMERIC_ID}" ]]; then
               BOARD_SYM="AP_HW_$(printf '%s' "${BOARD_NAME}" | tr -cs 'A-Za-z0-9' '_' | tr 'a-z' 'A-Z' | sed 's/^_//; s/_$//')"
